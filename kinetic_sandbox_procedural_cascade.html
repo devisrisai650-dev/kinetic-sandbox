@@ -1,0 +1,1828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kinetic Sandbox: Procedural Cascade</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            user-select: none;
+            -webkit-user-select: none;
+            box-sizing: border-box;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b0f19;
+            color: #e2e8f0;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        /* Lightweight glassmorphism (lower blur radius on mobile for GPU speed) */
+        .glass {
+            background: rgba(15, 22, 38, 0.86);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            box-shadow: 0 8px 24px rgba(4, 7, 15, 0.48);
+        }
+        .tool-btn {
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .tool-btn.active {
+            background: rgba(45, 212, 191, 0.18);
+            border-color: rgba(45, 212, 191, 0.55);
+            color: #5eead4;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(148, 163, 184, 0.22);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #5eead4;
+            cursor: pointer;
+        }
+        .drawer-transition {
+            transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+            will-change: transform;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden">
+
+    <!-- Main Mobile-Optimized Canvas -->
+    <canvas id="simCanvas" class="absolute inset-0 z-0"></canvas>
+
+    <!-- Top Navigation Bar -->
+    <header class="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+        <!-- Brand & Live Pool Counter -->
+        <div class="glass px-3 py-2 rounded-2xl flex items-center gap-2 pointer-events-auto">
+            <div class="w-2.5 h-2.5 rounded-full bg-teal-400"></div>
+            <div class="leading-tight">
+                <h1 class="text-xs sm:text-sm font-semibold tracking-wide text-slate-100">Kinetic Sandbox</h1>
+                <p class="text-[10px] text-slate-400 hidden sm:block">Procedural Cascade • 60 FPS</p>
+            </div>
+            <span id="particleBadge" class="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800/80 text-teal-300 border border-slate-700/60">0/220</span>
+        </div>
+
+        <!-- Action Controls -->
+        <div class="flex items-center gap-1.5 pointer-events-auto">
+            <!-- Eco / Performance Mode Toggle -->
+            <button id="ecoBtn" class="glass px-2.5 py-2 rounded-2xl flex items-center gap-1.5 text-[11px] font-medium text-teal-300 border-teal-400/40 transition min-h-[40px]" title="Toggle Mobile Eco / Performance Mode">
+                <span id="ecoDot" class="w-2 h-2 rounded-full bg-teal-400"></span>
+                <span id="ecoLabel">Eco</span>
+            </button>
+
+            <!-- Undo / Redo -->
+            <div class="glass rounded-2xl p-0.5 flex items-center">
+                <button id="undoBtn" class="p-2 rounded-xl text-slate-300 hover:text-white disabled:opacity-30 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="Undo (Ctrl+Z)" disabled>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a5 5 0 015 5v2M3 10l5-5M3 10l5 5"/></svg>
+                </button>
+                <button id="redoBtn" class="p-2 rounded-xl text-slate-300 hover:text-white disabled:opacity-30 transition min-w-[36px] min-h-[36px] flex items-center justify-center" title="Redo (Ctrl+Y)" disabled>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 10H11a5 5 0 00-5 5v2M21 10l-5-5M21 10l-5 5"/></svg>
+                </button>
+            </div>
+
+            <!-- Pause / Play -->
+            <button id="pauseBtn" class="glass p-2.5 rounded-2xl text-slate-200 transition min-w-[40px] min-h-[40px] flex items-center justify-center" title="Pause / Resume (Space)">
+                <svg id="pauseIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6"/></svg>
+            </button>
+
+            <!-- Audio Settings Trigger -->
+            <button id="audioDrawerBtn" class="glass px-2.5 py-2 rounded-2xl flex items-center gap-1.5 text-xs font-medium text-slate-200 transition min-h-[40px]" title="Audio & Scale Settings">
+                <svg id="audioHeaderIcon" class="w-4 h-4 text-teal-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                <span class="hidden sm:inline" id="scaleLabel">Pentatonic</span>
+            </button>
+
+            <!-- Layouts & Presets Drawer Trigger -->
+            <button id="layoutsDrawerBtn" class="glass px-2.5 py-2 rounded-2xl flex items-center gap-1.5 text-xs font-medium text-slate-200 transition min-h-[40px]" title="Presets & Saved Layouts">
+                <svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+                <span class="hidden sm:inline">Layouts</span>
+            </button>
+
+            <!-- Clear Canvas -->
+            <button id="clearBtn" class="glass p-2.5 rounded-2xl text-slate-300 hover:text-rose-300 transition min-w-[40px] min-h-[40px] flex items-center justify-center" title="Clear Canvas">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- Audio Settings Popover -->
+    <div id="audioPopover" class="fixed top-16 right-3 z-30 w-72 glass rounded-3xl p-4 hidden">
+        <div class="flex items-center justify-between mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Soundscape</span>
+            <button id="muteToggleBtn" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-teal-500/20 text-teal-300 border border-teal-500/30">Sound ON</button>
+        </div>
+        <div class="mb-4">
+            <div class="flex justify-between text-[11px] text-slate-400 mb-1.5">
+                <span>Master Volume</span>
+                <span id="volValue">65%</span>
+            </div>
+            <input id="volumeSlider" type="range" min="0" max="100" value="65" class="w-full">
+        </div>
+        <div>
+            <span class="block text-[11px] text-slate-400 mb-2">Harmonic Scale</span>
+            <div class="grid grid-cols-2 gap-1.5" id="scaleSelector">
+                <button data-scale="pentatonic" class="scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-teal-400/50 bg-teal-400/15 text-teal-200">Pentatonic</button>
+                <button data-scale="lydian" class="scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-slate-700/60 bg-slate-800/40 text-slate-300">Lydian</button>
+                <button data-scale="hirajoshi" class="scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-slate-700/60 bg-slate-800/40 text-slate-300">Hirajoshi</button>
+                <button data-scale="drone" class="scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-slate-700/60 bg-slate-800/40 text-slate-300">Ambient Drone</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Slide-Over Layouts & Presets Drawer -->
+    <aside id="layoutsDrawer" class="fixed top-0 right-0 bottom-0 z-40 w-full max-w-sm glass border-l border-slate-700/40 p-5 flex flex-col translate-x-full drawer-transition">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-700/50">
+            <div>
+                <h2 class="text-sm font-semibold text-white">Presets & Custom Layouts</h2>
+                <p class="text-[11px] text-slate-400">Load calming sculptures or save your own</p>
+            </div>
+            <button id="closeDrawerBtn" class="p-2 rounded-xl text-slate-400 hover:text-white min-w-[44px] min-h-[44px] flex items-center justify-center">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto py-4 space-y-5 no-scrollbar">
+            <!-- Built-in Presets -->
+            <section>
+                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-teal-300/90 mb-2.5">Built-in Calming Presets</h3>
+                <div class="grid grid-cols-1 gap-2" id="presetsList"></div>
+            </section>
+
+            <!-- Save Current Layout -->
+            <section class="pt-3 border-t border-slate-700/40">
+                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-amber-300/90 mb-2.5">Save Current Canvas</h3>
+                <div class="flex gap-2">
+                    <input id="layoutNameInput" type="text" placeholder="e.g. Evening Drift" maxlength="32" class="flex-1 px-3 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/70 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-400/60">
+                    <button id="saveLayoutBtn" class="px-4 py-2.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/50 text-teal-200 text-xs font-medium transition">Save</button>
+                </div>
+            </section>
+
+            <!-- Saved Custom Layouts -->
+            <section>
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">My Saved Layouts</h3>
+                    <span id="savedCount" class="text-[10px] text-slate-500 font-mono">0 saved</span>
+                </div>
+                <div id="customLayoutsList" class="space-y-2"></div>
+            </section>
+
+            <!-- Export / Import JSON -->
+            <section class="pt-3 border-t border-slate-700/40">
+                <h3 class="text-[11px] font-semibold uppercase tracking-wider text-indigo-300/90 mb-2">Transfer / Share JSON</h3>
+                <div class="flex gap-2 mb-2">
+                    <button id="exportJsonBtn" class="flex-1 py-2.5 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-200">Copy JSON</button>
+                    <button id="toggleImportBtn" class="flex-1 py-2.5 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-slate-200">Import JSON</button>
+                </div>
+                <div id="importBox" class="hidden space-y-2">
+                    <textarea id="importJsonArea" rows="3" placeholder="Paste layout JSON here..." class="w-full p-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-teal-400"></textarea>
+                    <button id="applyImportBtn" class="w-full py-2.5 rounded-xl bg-indigo-500/25 border border-indigo-400/50 text-indigo-200 text-xs font-medium">Load Pasted Layout</button>
+                </div>
+            </section>
+        </div>
+    </aside>
+
+    <!-- Contextual Floating Inspector Bar (Appears when a node is selected) -->
+    <div id="inspectorBar" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-xl glass rounded-2xl px-4 py-2.5 hidden flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+            <span id="inspNodeBadge" class="w-2.5 h-2.5 rounded-full bg-teal-400"></span>
+            <span id="inspNodeTitle" class="text-xs font-semibold text-white">Node</span>
+        </div>
+        <div id="inspControls" class="flex items-center flex-wrap gap-3 flex-1 justify-center"></div>
+        <div class="flex items-center gap-1.5">
+            <button id="inspDuplicateBtn" class="px-3 py-2 rounded-xl bg-slate-800/80 text-[11px] text-slate-200 border border-slate-700/70" title="Duplicate Node">Copy</button>
+            <button id="inspDeleteBtn" class="px-3 py-2 rounded-xl bg-rose-500/15 text-[11px] text-rose-300 border border-rose-500/30" title="Delete Node">Delete</button>
+        </div>
+    </div>
+
+    <!-- Bottom Node Palette Dock (10 Interactive Nodes + Select/Move) -->
+    <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-3xl glass p-1.5 rounded-3xl pointer-events-auto">
+        <div id="toolDock" class="flex items-center gap-1 overflow-x-auto no-scrollbar px-1 py-0.5"></div>
+    </nav>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
+        <div class="glass px-4 py-2 rounded-full text-xs text-teal-200 border border-teal-400/30">
+            <span id="toastText">Ready</span>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * KINETIC SANDBOX: PROCEDURAL CASCADE (Mobile 60 FPS Edition)
+         * - Zero ctx.shadowBlur in render loop (pre-rendered offscreen glow sprites)
+         * - Object Pooling for Particles (220 mobile / 450 desktop), Ripples (30), Sparks (80)
+         * - Capped DPR (1.25 mobile/eco, 1.5 desktop) + Delta-Time Clamp (dt <= 0.033s)
+         * - Lightweight Stereo Feedback Delay Audio Engine (zero ConvolverNode)
+         */
+
+        // =========================================================================
+        // 1. LIGHTWEIGHT STEREO FEEDBACK DELAY AUDIO ENGINE (Max 8 Voices)
+        // =========================================================================
+        class LightweightAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.masterGain = null;
+                this.delayIn = null;
+                this.droneGain = null;
+                this.isMuted = false;
+                this.volume = 0.65;
+                this.currentScale = 'pentatonic';
+                this.activeVoices = 0;
+                this.maxVoices = 8; // Strict polyphony cap for mobile CPU
+                this.lastGlobalNoteMs = 0;
+
+                this.scales = {
+                    pentatonic: [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99, 880.00],
+                    lydian:     [261.63, 293.66, 329.63, 369.99, 392.00, 440.00, 493.88, 523.25, 587.33, 659.25],
+                    hirajoshi:  [261.63, 293.66, 311.13, 392.00, 415.30, 523.25, 587.33, 622.25, 783.99, 830.61],
+                    drone:      [130.81, 196.00, 261.63, 329.63, 392.00, 523.25, 659.25, 783.99, 1046.50]
+                };
+            }
+
+            init() {
+                if (this.ctx) {
+                    if (this.ctx.state === 'suspended') this.ctx.resume();
+                    return;
+                }
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioCtx();
+
+                    this.masterGain = this.ctx.createGain();
+                    this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.volume * 0.42, this.ctx.currentTime);
+                    this.masterGain.connect(this.ctx.destination);
+
+                    // CPU-friendly Stereo Feedback Delay Network (replaces ConvolverNode)
+                    this.delayIn = this.ctx.createGain();
+                    this.delayIn.gain.value = 0.38;
+
+                    const delayL = this.ctx.createDelay(1.0);
+                    const delayR = this.ctx.createDelay(1.0);
+                    delayL.delayTime.value = 0.27;
+                    delayR.delayTime.value = 0.39;
+
+                    const lpFilter = this.ctx.createBiquadFilter();
+                    lpFilter.type = 'lowpass';
+                    lpFilter.frequency.value = 1450;
+
+                    const feedback = this.ctx.createGain();
+                    feedback.gain.value = 0.36;
+
+                    const merger = this.ctx.createChannelMerger(2);
+
+                    this.delayIn.connect(delayL);
+                    this.delayIn.connect(delayR);
+
+                    delayL.connect(merger, 0, 0);
+                    delayR.connect(merger, 0, 1);
+                    merger.connect(this.masterGain);
+
+                    // Warm low-passed cross-feedback loop
+                    delayL.connect(lpFilter);
+                    delayR.connect(lpFilter);
+                    lpFilter.connect(feedback);
+                    feedback.connect(delayL);
+                    feedback.connect(delayR);
+
+                    this.startAmbientPad();
+                } catch (e) {
+                    console.warn('Web Audio unavailable:', e);
+                }
+            }
+
+            startAmbientPad() {
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                osc.type = 'sine';
+                osc.frequency.value = 130.81; // C3 soft sub-pad
+
+                this.droneGain = this.ctx.createGain();
+                this.droneGain.gain.value = this.currentScale === 'drone' ? 0.08 : 0.02;
+
+                osc.connect(this.droneGain);
+                this.droneGain.connect(this.masterGain);
+                osc.start();
+            }
+
+            setScale(scaleKey) {
+                if (!this.scales[scaleKey]) return;
+                this.currentScale = scaleKey;
+                if (this.droneGain && this.ctx) {
+                    this.droneGain.gain.setTargetAtTime(scaleKey === 'drone' ? 0.085 : 0.02, this.ctx.currentTime, 0.35);
+                }
+            }
+
+            setVolume(val) {
+                this.volume = val;
+                if (this.masterGain && this.ctx && !this.isMuted) {
+                    this.masterGain.gain.setTargetAtTime(this.volume * 0.42, this.ctx.currentTime, 0.08);
+                }
+            }
+
+            toggleMute() {
+                this.isMuted = !this.isMuted;
+                if (this.masterGain && this.ctx) {
+                    this.masterGain.gain.setTargetAtTime(this.isMuted ? 0 : this.volume * 0.42, this.ctx.currentTime, 0.08);
+                }
+                return this.isMuted;
+            }
+
+            playNote(noteIndex = 0, octaveShift = 0, velocity = 0.5, timbre = 'bell', sourceNode = null) {
+                if (this.isMuted || !this.ctx || this.activeVoices >= this.maxVoices) return;
+
+                const nowMs = performance.now();
+                // Minimum 45ms cooldown per node + 28ms global guard
+                if (sourceNode && (nowMs - (sourceNode.lastSoundMs || 0) < 45)) return;
+                if (nowMs - this.lastGlobalNoteMs < 28) return;
+
+                if (sourceNode) sourceNode.lastSoundMs = nowMs;
+                this.lastGlobalNoteMs = nowMs;
+
+                const now = this.ctx.currentTime;
+                const scale = this.scales[this.currentScale];
+                const baseFreq = scale[((noteIndex % scale.length) + scale.length) % scale.length];
+                const freq = baseFreq * Math.pow(2, octaveShift);
+
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc.type = timbre === 'marimba' ? 'triangle' : 'sine';
+                osc.frequency.setValueAtTime(freq, now);
+
+                const peak = Math.min(0.2, 0.05 + velocity * 0.13);
+                const decay = timbre === 'marimba' ? 0.55 : 1.15;
+
+                gain.gain.setValueAtTime(0.0001, now);
+                gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                gain.connect(this.delayIn);
+
+                this.activeVoices++;
+                osc.onended = () => { this.activeVoices = Math.max(0, this.activeVoices - 1); };
+                osc.start(now);
+                osc.stop(now + decay + 0.04);
+            }
+
+            playBassChord(sourceNode = null) {
+                if (this.isMuted || !this.ctx || this.activeVoices >= this.maxVoices - 1) return;
+                const nowMs = performance.now();
+                if (sourceNode && (nowMs - (sourceNode.lastSoundMs || 0) < 120)) return;
+                if (sourceNode) sourceNode.lastSoundMs = nowMs;
+
+                const now = this.ctx.currentTime;
+                const freqs = [130.81, 196.00]; // Warm fifth bass chord (2 voices)
+                for (let i = 0; i < freqs.length; i++) {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freqs[i], now);
+                    gain.gain.setValueAtTime(0.0001, now);
+                    gain.gain.linearRampToValueAtTime(0.08 / (i + 1), now + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.3);
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    gain.connect(this.delayIn);
+                    this.activeVoices++;
+                    osc.onended = () => { this.activeVoices = Math.max(0, this.activeVoices - 1); };
+                    osc.start(now);
+                    osc.stop(now + 1.35);
+                }
+            }
+        }
+
+        const audio = new LightweightAudioEngine();
+
+        // =========================================================================
+        // 2. CANVAS, PERFORMANCE MODE & PRE-RENDERED GLOW SPRITE CACHE
+        // =========================================================================
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+
+        const isMobileDevice = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+        let ecoMode = isMobileDevice; // Auto-enabled on mobile/small screens
+
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        let dpr = 1;
+
+        const COLORS = {
+            teal:     '#2dd4bf',
+            sky:      '#38bdf8',
+            lavender: '#a78bfa',
+            amber:    '#fbbf24',
+            rose:     '#f472b6',
+            mint:     '#34d399',
+            indigo:   '#818cf8'
+        };
+        const COLOR_LIST = [COLORS.teal, COLORS.sky, COLORS.lavender, COLORS.amber, COLORS.mint, COLORS.rose, COLORS.indigo];
+        const PORTAL_PAIRS = [
+            { label: 'A', color: '#2dd4bf' },
+            { label: 'B', color: '#fbbf24' },
+            { label: 'C', color: '#a78bfa' },
+            { label: 'D', color: '#f472b6' }
+        ];
+
+        // Pre-rendered offscreen glow sprites (ZERO shadowBlur in render loop!)
+        const glowSprites = {};
+        const softBloomSprites = {};
+
+        function buildSpriteCache() {
+            COLOR_LIST.forEach(hex => {
+                // 1. Crisp Particle / Node Core Glow Sprite (48x48)
+                const c = document.createElement('canvas');
+                c.width = 48; c.height = 48;
+                const g = c.getContext('2d');
+                const grad = g.createRadialGradient(24, 24, 2, 24, 24, 24);
+                grad.addColorStop(0, '#ffffff');
+                grad.addColorStop(0.22, hex);
+                grad.addColorStop(0.55, hex + '55');
+                grad.addColorStop(1, hex + '00');
+                g.fillStyle = grad;
+                g.fillRect(0, 0, 48, 48);
+                glowSprites[hex] = c;
+
+                // 2. Soft Ambient Bloom Sprite for Flora / Chimes / Portals (64x64)
+                const b = document.createElement('canvas');
+                b.width = 64; b.height = 64;
+                const bg = b.getContext('2d');
+                const bgrad = bg.createRadialGradient(32, 32, 2, 32, 32, 32);
+                bgrad.addColorStop(0, hex + 'aa');
+                bgrad.addColorStop(0.45, hex + '33');
+                bgrad.addColorStop(1, hex + '00');
+                bg.fillStyle = bgrad;
+                bg.fillRect(0, 0, 64, 64);
+                softBloomSprites[hex] = b;
+            });
+        }
+        buildSpriteCache();
+
+        let stars = [];
+        function initStars() {
+            stars = [];
+            const count = ecoMode ? 28 : 65;
+            for (let i = 0; i < count; i++) {
+                stars.push({
+                    x: Math.random() * width,
+                    y: Math.random() * height,
+                    r: Math.random() * 1.1 + 0.5,
+                    alpha: Math.random() * 0.22 + 0.06
+                });
+            }
+        }
+
+        function resizeCanvas() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            // Strict DPR cap: 1.25 on mobile/eco, 1.5 on desktop
+            const maxDpr = ecoMode ? 1.25 : 1.5;
+            dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+            canvas.width = Math.floor(width * dpr);
+            canvas.height = Math.floor(height * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = '#0b0f19';
+            ctx.fillRect(0, 0, width, height);
+            initStars();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        function triggerHaptic() {
+            if (navigator.vibrate) {
+                try { navigator.vibrate(8); } catch (_) {}
+            }
+        }
+
+        // =========================================================================
+        // 3. ZERO-GC OBJECT POOLS (Particles, Ripples, Sparks)
+        // =========================================================================
+        const POOL_MAX_PARTICLES = 450;
+        const POOL_MAX_RIPPLES = 30;
+        const POOL_MAX_SPARKS = 80;
+
+        let activeParticleLimit = ecoMode ? 220 : 450;
+
+        // Pre-allocate fixed pools up front
+        const particlePool = Array.from({ length: POOL_MAX_PARTICLES }, () => ({
+            active: false, x: 0, y: 0, vx: 0, vy: 0,
+            color: COLORS.teal, size: 12, life: 0, decay: 0.002,
+            gen: 0, octaveBoost: 0,
+            portalCd: 0, gateCd: 0, echoCd: 0, prismCd: 0
+        }));
+        let particleCursor = 0;
+        let activeParticleCount = 0;
+
+        const ripplePool = Array.from({ length: POOL_MAX_RIPPLES }, () => ({
+            active: false, x: 0, y: 0, r: 8, maxR: 64, color: COLORS.teal, alpha: 0
+        }));
+        let rippleCursor = 0;
+
+        const sparkPool = Array.from({ length: POOL_MAX_SPARKS }, () => ({
+            active: false, x: 0, y: 0, vx: 0, vy: 0, color: COLORS.indigo, life: 0
+        }));
+        let sparkCursor = 0;
+
+        function clearPools() {
+            for (let i = 0; i < POOL_MAX_PARTICLES; i++) particlePool[i].active = false;
+            for (let i = 0; i < POOL_MAX_RIPPLES; i++) ripplePool[i].active = false;
+            for (let i = 0; i < POOL_MAX_SPARKS; i++) sparkPool[i].active = false;
+            activeParticleCount = 0;
+        }
+
+        function spawnParticle(x, y, vx, vy, color, gen = 0, octaveBoost = 0) {
+            const limit = activeParticleLimit;
+            // Ring-buffer allocation: O(1), zero GC
+            const p = particlePool[particleCursor % limit];
+            particleCursor = (particleCursor + 1) % limit;
+
+            p.active = true;
+            p.x = x; p.y = y;
+            p.vx = vx; p.vy = vy;
+            p.color = color || COLORS.teal;
+            p.size = gen > 0 ? 11 : 14;
+            p.life = 1.0;
+            p.decay = 0.0019 + Math.random() * 0.0008;
+            p.gen = gen;
+            p.octaveBoost = octaveBoost;
+            p.portalCd = 0; p.gateCd = 0; p.echoCd = 0; p.prismCd = 0;
+        }
+
+        function spawnRipple(x, y, color, maxR = 64) {
+            const r = ripplePool[rippleCursor];
+            rippleCursor = (rippleCursor + 1) % POOL_MAX_RIPPLES;
+            r.active = true;
+            r.x = x; r.y = y;
+            r.r = 8; r.maxR = maxR;
+            r.color = color || COLORS.teal;
+            r.alpha = 0.72;
+        }
+
+        function spawnSpark(x, y, vx, vy, color) {
+            const s = sparkPool[sparkCursor];
+            sparkCursor = (sparkCursor + 1) % POOL_MAX_SPARKS;
+            s.active = true;
+            s.x = x; s.y = y;
+            s.vx = vx; s.vy = vy;
+            s.color = color || COLORS.indigo;
+            s.life = 1.0;
+        }
+
+        // =========================================================================
+        // 4. NODE DEFINITIONS (All 10 Interactive Node Types)
+        // =========================================================================
+        let nodes = [];
+        let activeTool = 'select';
+        let selectedNode = null;
+        let isPaused = false;
+        let frameCount = 0;
+
+        let historyStack = [];
+        let historyIndex = -1;
+
+        const TOOL_META = [
+            { id: 'select',   name: 'Move',     icon: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5"/>' },
+            { id: 'emitter',  name: 'Emitter',  icon: '<circle cx="12" cy="12" r="3" stroke-width="2"/><circle cx="12" cy="12" r="8" stroke-width="1.8" stroke-dasharray="3 3"/>' },
+            { id: 'mirror',   name: 'Mirror',   icon: '<line x1="4" y1="19" x2="20" y2="5" stroke-width="2.5" stroke-linecap="round"/>' },
+            { id: 'chime',    name: 'Chime',    icon: '<circle cx="12" cy="12" r="7" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>' },
+            { id: 'gravity',  name: 'Vortex',   icon: '<path stroke-width="2" stroke-linecap="round" d="M12 3a9 9 0 1 0 9 9 9 9 0 0 1-9 0 4.5 4.5 0 1 0 4.5 4.5"/>' },
+            { id: 'prism',    name: 'Prism',    icon: '<polygon points="12 4 3 19 21 19" stroke-width="2" stroke-linejoin="round"/>' },
+            { id: 'flora',    name: 'Flora',    icon: '<circle cx="12" cy="8" r="2.5" stroke-width="1.8"/><circle cx="8" cy="14" r="2.5" stroke-width="1.8"/><circle cx="16" cy="14" r="2.5" stroke-width="1.8"/>' },
+            { id: 'portal',   name: 'Portal',   icon: '<ellipse cx="12" cy="12" rx="5" ry="9" stroke-width="2"/><ellipse cx="12" cy="12" rx="2" ry="5" stroke-width="1.5"/>' },
+            { id: 'repulsor', name: 'Repulsor', icon: '<circle cx="12" cy="12" r="4" stroke-width="2"/><path stroke-width="1.8" stroke-linecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3"/>' },
+            { id: 'gate',     name: 'Gate',     icon: '<path stroke-width="2.2" stroke-linecap="round" d="M6 18a6 6 0 0112 0"/><line x1="12" y1="6" x2="12" y2="12" stroke-width="2" stroke-linecap="round"/>' },
+            { id: 'echo',     name: 'Echo',     icon: '<circle cx="12" cy="12" r="9" stroke-width="1.8" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4" stroke-width="2"/>' }
+        ];
+
+        function isDirectional(type) {
+            return type === 'emitter' || type === 'mirror' || type === 'prism' || type === 'gate';
+        }
+
+        function createNode(type, x, y, opts = {}) {
+            const id = opts.id || ('n_' + Math.random().toString(36).slice(2, 9));
+            const base = {
+                id, type, x, y,
+                angle: opts.angle !== undefined ? opts.angle : (type === 'emitter' ? Math.PI / 2 : 0),
+                radius: opts.radius || 20,
+                glow: 0,
+                phase: Math.random() * Math.PI * 2,
+                color: opts.color || COLORS.teal,
+                lastSoundMs: 0
+            };
+
+            if (type === 'emitter') {
+                base.rate = opts.rate !== undefined ? opts.rate : 18;
+                base.speed = opts.speed !== undefined ? opts.speed : 2.6;
+                base.timer = 0;
+                base.color = opts.color || COLORS.teal;
+            } else if (type === 'mirror') {
+                base.length = opts.length !== undefined ? opts.length : 100;
+                base.color = COLORS.sky;
+            } else if (type === 'chime') {
+                base.noteIndex = opts.noteIndex !== undefined ? opts.noteIndex : Math.floor(Math.random() * 8);
+                base.octave = opts.octave !== undefined ? opts.octave : 0;
+                base.color = COLOR_LIST[base.noteIndex % 6];
+            } else if (type === 'gravity') {
+                base.strength = opts.strength !== undefined ? opts.strength : 1.0;
+                base.color = COLORS.lavender;
+            } else if (type === 'prism') {
+                base.splits = opts.splits !== undefined ? opts.splits : 2;
+                base.color = COLORS.rose;
+            } else if (type === 'flora') {
+                base.bloom = 0;
+                base.color = COLORS.mint;
+            } else if (type === 'portal') {
+                base.pairId = opts.pairId || 'A';
+                base.color = opts.color || COLORS.teal;
+            } else if (type === 'repulsor') {
+                base.strength = opts.strength !== undefined ? opts.strength : 1.0;
+                base.color = COLORS.amber;
+            } else if (type === 'gate') {
+                base.boost = opts.boost !== undefined ? opts.boost : 1.45;
+                base.length = 64;
+                base.color = COLORS.amber;
+            } else if (type === 'echo') {
+                base.threshold = opts.threshold !== undefined ? opts.threshold : 4;
+                base.charge = 0;
+                base.color = COLORS.indigo;
+            }
+            return base;
+        }
+
+        function spawnPortalPair(x, y) {
+            const existing = new Set(nodes.filter(n => n.type === 'portal').map(n => n.pairId));
+            let chosen = PORTAL_PAIRS[0];
+            for (const p of PORTAL_PAIRS) {
+                if (!existing.has(p.label)) { chosen = p; break; }
+            }
+            const offset = Math.min(120, width * 0.22);
+            const p1 = createNode('portal', Math.max(48, x - offset / 2), y, { pairId: chosen.label, color: chosen.color });
+            const p2 = createNode('portal', Math.min(width - 48, x + offset / 2), y, { pairId: chosen.label, color: chosen.color });
+            nodes.push(p1, p2);
+            return p1;
+        }
+
+        // =========================================================================
+        // 5. DELTA-TIME CLAMPED PHYSICS LOOP (Zero Allocations)
+        // =========================================================================
+        const _segHit = { dist: 0, cx: 0, cy: 0, nx: 0, ny: 0 };
+        function closestPointOnSegment(x1, y1, x2, y2, px, py) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lenSq = dx * dx + dy * dy || 1;
+            let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const cx = x1 + t * dx;
+            const cy = y1 + t * dy;
+            const ddx = px - cx;
+            const ddy = py - cy;
+            const len = Math.sqrt(lenSq);
+            _segHit.dist = Math.sqrt(ddx * ddx + ddy * ddy);
+            _segHit.cx = cx;
+            _segHit.cy = cy;
+            _segHit.nx = -dy / len;
+            _segHit.ny = dx / len;
+            return _segHit;
+        }
+
+        function stepPhysics(dt) {
+            // Scale physics to 60 FPS baseline (dt is clamped <= 0.033s)
+            const s = dt * 60;
+            frameCount++;
+
+            // 1. Update Nodes & Emit Particles
+            for (let j = 0; j < nodes.length; j++) {
+                const n = nodes[j];
+                n.phase += 0.032 * s;
+                if (n.glow > 0.01) n.glow *= Math.pow(0.91, s); else n.glow = 0;
+                if (n.type === 'flora' && n.bloom > 0.01) n.bloom *= Math.pow(0.982, s);
+
+                if (n.type === 'emitter') {
+                    n.timer += s;
+                    if (n.timer >= n.rate) {
+                        n.timer = 0;
+                        const a = n.angle + (Math.random() - 0.5) * 0.07;
+                        spawnParticle(
+                            n.x + Math.cos(a) * 14,
+                            n.y + Math.sin(a) * 14,
+                            Math.cos(a) * n.speed,
+                            Math.sin(a) * n.speed,
+                            n.color
+                        );
+                        n.glow = 0.55;
+                    }
+                }
+            }
+
+            // 2. Step Pooled Particles
+            let count = 0;
+            const drag = Math.pow(0.996, s);
+            for (let i = 0; i < POOL_MAX_PARTICLES; i++) {
+                const p = particlePool[i];
+                if (!p.active) continue;
+
+                p.vy += 0.022 * s;
+                p.vx *= drag;
+                p.vy *= drag;
+                p.x += p.vx * s;
+                p.y += p.vy * s;
+                p.life -= p.decay * s;
+
+                if (p.portalCd > 0) p.portalCd -= s;
+                if (p.gateCd > 0) p.gateCd -= s;
+                if (p.echoCd > 0) p.echoCd -= s;
+                if (p.prismCd > 0) p.prismCd -= s;
+
+                if (p.x < 0 || p.x > width || p.y < 0 || p.y > height || p.life <= 0) {
+                    p.active = false;
+                    continue;
+                }
+                count++;
+
+                // Resolve Node Interactions
+                for (let j = 0; j < nodes.length; j++) {
+                    const n = nodes[j];
+                    const t = n.type;
+
+                    if (t === 'mirror') {
+                        const half = n.length * 0.5;
+                        const ca = Math.cos(n.angle) * half;
+                        const sa = Math.sin(n.angle) * half;
+                        const hit = closestPointOnSegment(n.x - ca, n.y - sa, n.x + ca, n.y + sa, p.x, p.y);
+                        if (hit.dist < 8.5) {
+                            const dot = p.vx * hit.nx + p.vy * hit.ny;
+                            p.vx = (p.vx - 2 * dot * hit.nx) * 0.95;
+                            p.vy = (p.vy - 2 * dot * hit.ny) * 0.95;
+                            const side = dot < 0 ? 1 : -1;
+                            p.x = hit.cx + hit.nx * 9.5 * side;
+                            p.y = hit.cy + hit.ny * 9.5 * side;
+                            n.glow = 1.0;
+                            audio.playNote(0, p.octaveBoost, 0.25, 'marimba', n);
+                        }
+                    } else if (t === 'chime') {
+                        const dx = p.x - n.x;
+                        const dy = p.y - n.y;
+                        const d2 = dx * dx + dy * dy;
+                        const minR = n.radius + 3;
+                        if (d2 < minR * minR) {
+                            const d = Math.sqrt(d2) || 1;
+                            const nx = dx / d, ny = dy / d;
+                            const spd = Math.max(1.8, Math.sqrt(p.vx * p.vx + p.vy * p.vy) * 0.92);
+                            p.vx = nx * spd;
+                            p.vy = ny * spd;
+                            p.x = n.x + nx * (minR + 2);
+                            p.y = n.y + ny * (minR + 2);
+                            n.glow = 1.0;
+                            spawnRipple(n.x, n.y, n.color, 64);
+                            audio.playNote(n.noteIndex, n.octave + p.octaveBoost, Math.min(1, spd / 5), 'bell', n);
+                        }
+                    } else if (t === 'gravity') {
+                        const dx = n.x - p.x;
+                        const dy = n.y - p.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 > 100 && d2 < 42000) {
+                            const d = Math.sqrt(d2);
+                            const f = ((n.strength * 28) / (d + 18)) * s;
+                            const invD = 1 / d;
+                            p.vx += (dx * invD * 0.085 - dy * invD * 0.055) * f;
+                            p.vy += (dy * invD * 0.085 + dx * invD * 0.055) * f;
+                            if (d < 45) n.glow = Math.max(n.glow, 0.35);
+                        }
+                    } else if (t === 'repulsor') {
+                        const dx = p.x - n.x;
+                        const dy = p.y - n.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 > 16 && d2 < 28900) {
+                            const d = Math.sqrt(d2);
+                            const f = ((n.strength * 34) / (d + 14)) * s * 0.095;
+                            p.vx += (dx / d) * f;
+                            p.vy += (dy / d) * f;
+                            if (d < 55) n.glow = Math.max(n.glow, 0.45);
+                        }
+                    } else if (t === 'prism' && p.prismCd <= 0 && p.gen < 2) {
+                        const dx = p.x - n.x, dy = p.y - n.y;
+                        if (dx * dx + dy * dy < n.radius * n.radius) {
+                            n.glow = 1.0;
+                            p.prismCd = 24;
+                            p.gen++;
+                            const baseAng = Math.atan2(p.vy, p.vx);
+                            const spd = Math.max(2.0, Math.sqrt(p.vx * p.vx + p.vy * p.vy));
+                            const splits = n.splits || 2;
+                            const spread = 0.42;
+                            p.vx = Math.cos(baseAng - spread) * spd;
+                            p.vy = Math.sin(baseAng - spread) * spd;
+                            p.color = COLORS.lavender;
+                            for (let k = 1; k < splits; k++) {
+                                const off = k === 1 ? spread : 0;
+                                spawnParticle(p.x, p.y, Math.cos(baseAng + off) * spd, Math.sin(baseAng + off) * spd, COLOR_LIST[(k + 2) % 6], p.gen, p.octaveBoost);
+                            }
+                            audio.playNote(4, p.octaveBoost, 0.3, 'bell', n);
+                        }
+                    } else if (t === 'flora') {
+                        const dx = p.x - n.x, dy = p.y - n.y;
+                        if (dx * dx + dy * dy < 3025) {
+                            n.bloom = Math.min(1.0, n.bloom + 0.12 * s);
+                            n.glow = Math.max(n.glow, 0.5);
+                        }
+                    } else if (t === 'portal' && p.portalCd <= 0) {
+                        const dx = p.x - n.x, dy = p.y - n.y;
+                        if (dx * dx + dy * dy < n.radius * n.radius) {
+                            let twin = null;
+                            for (let k = 0; k < nodes.length; k++) {
+                                if (nodes[k].type === 'portal' && nodes[k].pairId === n.pairId && nodes[k].id !== n.id) {
+                                    twin = nodes[k]; break;
+                                }
+                            }
+                            if (twin) {
+                                p.x = twin.x; p.y = twin.y;
+                                p.portalCd = 28;
+                                n.glow = 1.0; twin.glow = 1.0;
+                                spawnRipple(n.x, n.y, n.color, 44);
+                                spawnRipple(twin.x, twin.y, twin.color, 54);
+                                audio.playNote(5, p.octaveBoost, 0.42, 'bell', n);
+                            }
+                        }
+                    } else if (t === 'gate' && p.gateCd <= 0) {
+                        const half = n.length * 0.5;
+                        const ca = Math.cos(n.angle) * half;
+                        const sa = Math.sin(n.angle) * half;
+                        const hit = closestPointOnSegment(n.x - ca, n.y - sa, n.x + ca, n.y + sa, p.x, p.y);
+                        if (hit.dist < 12) {
+                            p.gateCd = 24;
+                            p.vx *= n.boost; p.vy *= n.boost;
+                            const spd = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+                            if (spd > 6.4) {
+                                p.vx = (p.vx / spd) * 6.4;
+                                p.vy = (p.vy / spd) * 6.4;
+                            }
+                            p.color = COLORS.amber;
+                            p.octaveBoost = Math.min(1, p.octaveBoost + 1);
+                            n.glow = 1.0;
+                            spawnRipple(n.x, n.y, COLORS.amber, 46);
+                            audio.playNote(7, p.octaveBoost, 0.38, 'bell', n);
+                        }
+                    } else if (t === 'echo' && p.echoCd <= 0) {
+                        const dx = p.x - n.x, dy = p.y - n.y;
+                        const hitR = n.radius + 6;
+                        if (dx * dx + dy * dy < hitR * hitR) {
+                            p.echoCd = 28;
+                            n.charge++;
+                            n.glow = 0.7;
+                            if (n.charge >= n.threshold) {
+                                n.charge = 0;
+                                n.glow = 1.0;
+                                spawnRipple(n.x, n.y, COLORS.indigo, 90);
+                                audio.playBassChord(n);
+                                const burst = 8;
+                                for (let k = 0; k < burst; k++) {
+                                    const a = (Math.PI * 2 * k) / burst + n.phase;
+                                    spawnSpark(n.x, n.y, Math.cos(a) * 2.8, Math.sin(a) * 2.8, COLORS.indigo);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            activeParticleCount = count;
+
+            // 3. Step Pooled Ripples
+            for (let i = 0; i < POOL_MAX_RIPPLES; i++) {
+                const r = ripplePool[i];
+                if (!r.active) continue;
+                r.r += ((r.maxR - r.r) * 0.12 + 0.8) * s;
+                r.alpha *= Math.pow(0.91, s);
+                if (r.alpha < 0.025) r.active = false;
+            }
+
+            // 4. Step Pooled Sparks
+            for (let i = 0; i < POOL_MAX_SPARKS; i++) {
+                const sp = sparkPool[i];
+                if (!sp.active) continue;
+                sp.x += sp.vx * s;
+                sp.y += sp.vy * s;
+                sp.vx *= 0.96;
+                sp.vy *= 0.96;
+                sp.life -= 0.025 * s;
+                if (sp.life <= 0) sp.active = false;
+            }
+
+            if (frameCount % 12 === 0) {
+                document.getElementById('particleBadge').textContent = `${activeParticleCount}/${activeParticleLimit}`;
+            }
+        }
+
+        // =========================================================================
+        // 6. HIGH-SPEED RENDERER (ZERO ctx.shadowBlur, Pre-Rendered Sprite Stamps)
+        // =========================================================================
+        function getRotateHandlePos(node) {
+            const dist = node.type === 'mirror' ? node.length * 0.5 + 26 : 46;
+            return {
+                x: node.x + Math.cos(node.angle) * dist,
+                y: node.y + Math.sin(node.angle) * dist
+            };
+        }
+
+        function stampBloom(color, x, y, radius) {
+            const spr = softBloomSprites[color] || softBloomSprites[COLORS.teal];
+            ctx.drawImage(spr, x - radius, y - radius, radius * 2, radius * 2);
+        }
+
+        function render() {
+            // Fast semi-transparent fade clear for silky trails
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.24)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Lightweight static starfield
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+            for (let i = 0; i < stars.length; i++) {
+                const st = stars[i];
+                ctx.fillRect(st.x, st.y, st.r, st.r);
+            }
+
+            // Additive Sprite Pass (Particles, Sparks, Ripples)
+            ctx.globalCompositeOperation = 'lighter';
+
+            for (let i = 0; i < POOL_MAX_RIPPLES; i++) {
+                const r = ripplePool[i];
+                if (!r.active) continue;
+                ctx.globalAlpha = r.alpha;
+                ctx.strokeStyle = r.color;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            for (let i = 0; i < POOL_MAX_PARTICLES; i++) {
+                const p = particlePool[i];
+                if (!p.active) continue;
+                const spr = glowSprites[p.color] || glowSprites[COLORS.teal];
+                const half = p.size * 0.5;
+                ctx.globalAlpha = p.life < 0.5 ? p.life * 2 : 1;
+                ctx.drawImage(spr, p.x - half, p.y - half, p.size, p.size);
+            }
+
+            for (let i = 0; i < POOL_MAX_SPARKS; i++) {
+                const sp = sparkPool[i];
+                if (!sp.active) continue;
+                const spr = glowSprites[sp.color] || glowSprites[COLORS.indigo];
+                ctx.globalAlpha = sp.life;
+                ctx.drawImage(spr, sp.x - 6, sp.y - 6, 12, 12);
+            }
+
+            // Draw Nodes (Using pre-rendered bloom sprites instead of shadowBlur)
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+
+            for (let j = 0; j < nodes.length; j++) {
+                const n = nodes[j];
+                const t = n.type;
+
+                if (t === 'emitter') {
+                    stampBloom(n.color, n.x, n.y, 24 + n.glow * 12);
+                    ctx.fillStyle = n.color;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 7 + n.glow * 2, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.strokeStyle = n.color;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 15, n.phase, n.phase + Math.PI * 1.6);
+                    ctx.stroke();
+
+                    ctx.strokeStyle = '#e2e8f0';
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.moveTo(n.x, n.y);
+                    ctx.lineTo(n.x + Math.cos(n.angle) * 24, n.y + Math.sin(n.angle) * 24);
+                    ctx.stroke();
+                } else if (t === 'mirror') {
+                    const half = n.length * 0.5;
+                    const ca = Math.cos(n.angle) * half;
+                    const sa = Math.sin(n.angle) * half;
+                    const x1 = n.x - ca, y1 = n.y - sa;
+                    const x2 = n.x + ca, y2 = n.y + sa;
+
+                    if (n.glow > 0.08) stampBloom(COLORS.sky, n.x, n.y, 26 + n.glow * 18);
+                    ctx.strokeStyle = n.glow > 0.25 ? '#ffffff' : COLORS.sky;
+                    ctx.lineWidth = 4 + n.glow * 2;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x2, y2);
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#e2e8f0';
+                    ctx.beginPath();
+                    ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
+                    ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (t === 'chime') {
+                    stampBloom(n.color, n.x, n.y, 26 + n.glow * 22);
+                    ctx.strokeStyle = n.color;
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, n.radius + n.glow * 4, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.fillStyle = n.color;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 6 + n.glow * 3, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (t === 'gravity') {
+                    stampBloom(COLORS.lavender, n.x, n.y, 32 + n.glow * 14);
+                    ctx.strokeStyle = 'rgba(167, 139, 250, 0.52)';
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 18 + Math.sin(n.phase) * 2.5, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 32 + Math.cos(n.phase) * 2.5, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.fillStyle = COLORS.lavender;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 6, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (t === 'repulsor') {
+                    stampBloom(COLORS.amber, n.x, n.y, 28 + n.glow * 16);
+                    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+                    ctx.lineWidth = 1.8;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 24 + Math.cos(n.phase) * 3, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.fillStyle = COLORS.amber;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 7, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (t === 'prism') {
+                    stampBloom(COLORS.rose, n.x, n.y, 26 + n.glow * 18);
+                    ctx.save();
+                    ctx.translate(n.x, n.y);
+                    ctx.rotate(n.angle);
+                    ctx.strokeStyle = n.glow > 0.2 ? '#ffffff' : COLORS.rose;
+                    ctx.lineWidth = 2.4;
+                    ctx.beginPath();
+                    ctx.moveTo(0, -19);
+                    ctx.lineTo(16.5, 11.5);
+                    ctx.lineTo(-16.5, 11.5);
+                    ctx.closePath();
+                    ctx.stroke();
+                    ctx.restore();
+                } else if (t === 'flora') {
+                    // Lightweight sprite-based bloom instead of heavy per-pixel reaction-diffusion
+                    stampBloom(COLORS.mint, n.x, n.y, 28 + n.bloom * 40);
+                    ctx.fillStyle = COLORS.mint;
+                    for (let k = 0; k < 5; k++) {
+                        const a = n.phase * 0.45 + (k * Math.PI * 2) / 5;
+                        ctx.beginPath();
+                        ctx.arc(n.x + Math.cos(a) * 10, n.y + Math.sin(a) * 10, 3.2, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                } else if (t === 'portal') {
+                    stampBloom(n.color, n.x, n.y, 28 + n.glow * 20);
+                    ctx.strokeStyle = n.color;
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.ellipse(n.x, n.y, 12, 21, n.phase * 0.3, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = '600 10px Inter';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(n.pairId, n.x, n.y);
+                } else if (t === 'gate') {
+                    const half = n.length * 0.5;
+                    const ca = Math.cos(n.angle) * half;
+                    const sa = Math.sin(n.angle) * half;
+                    const x1 = n.x - ca, y1 = n.y - sa;
+                    const x2 = n.x + ca, y2 = n.y + sa;
+
+                    stampBloom(COLORS.amber, n.x, n.y, 24 + n.glow * 18);
+                    ctx.strokeStyle = COLORS.amber;
+                    ctx.lineWidth = 4;
+                    ctx.setLineDash([8, 6]);
+                    ctx.beginPath();
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x2, y2);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    ctx.fillStyle = '#fde68a';
+                    ctx.beginPath();
+                    ctx.arc(x1, y1, 4.5, 0, Math.PI * 2);
+                    ctx.arc(x2, y2, 4.5, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (t === 'echo') {
+                    stampBloom(COLORS.indigo, n.x, n.y, 26 + n.glow * 22);
+                    ctx.strokeStyle = COLORS.indigo;
+                    ctx.lineWidth = 2.5;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    const ratio = n.charge / Math.max(1, n.threshold);
+                    if (ratio > 0) {
+                        ctx.strokeStyle = '#c7d2fe';
+                        ctx.lineWidth = 4;
+                        ctx.beginPath();
+                        ctx.arc(n.x, n.y, n.radius + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+                        ctx.stroke();
+                    }
+                    ctx.fillStyle = COLORS.indigo;
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Selection Halo & Direct Orbital Rotation Handle
+                if (selectedNode && selectedNode.id === n.id) {
+                    ctx.strokeStyle = 'rgba(94, 234, 212, 0.78)';
+                    ctx.lineWidth = 1.5;
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.arc(n.x, n.y, (t === 'mirror' ? n.length * 0.5 + 10 : 32), 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    if (isDirectional(t)) {
+                        const h = getRotateHandlePos(n);
+                        ctx.strokeStyle = 'rgba(94, 234, 212, 0.45)';
+                        ctx.beginPath();
+                        ctx.moveTo(n.x, n.y);
+                        ctx.lineTo(h.x, h.y);
+                        ctx.stroke();
+
+                        ctx.fillStyle = '#5eead4';
+                        ctx.beginPath();
+                        ctx.arc(h.x, h.y, 10, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.strokeStyle = '#0b0f19';
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+
+        // Delta-Time Clamped Animation Loop
+        let lastFrameTime = performance.now();
+        function animate(now) {
+            const rawDt = (now - lastFrameTime) / 1000;
+            lastFrameTime = now;
+            const dt = Math.min(Math.max(rawDt, 0.001), 0.033); // Clamp dt <= 0.033s
+
+            if (!isPaused) stepPhysics(dt);
+            render();
+            requestAnimationFrame(animate);
+        }
+
+        // =========================================================================
+        // 7. UNIFIED POINTER EVENTS (44px+ Mobile Hit Targets + Desktop Shortcuts)
+        // =========================================================================
+        let dragMode = null;
+        let dragOffset = { x: 0, y: 0 };
+        let activePointerId = null;
+
+        function hitTestNode(x, y, isTouch) {
+            const pad = isTouch ? 24 : 10; // Generous 44px+ touch target
+            for (let i = nodes.length - 1; i >= 0; i--) {
+                const n = nodes[i];
+                if (n.type === 'mirror' || n.type === 'gate') {
+                    const half = n.length * 0.5;
+                    const ca = Math.cos(n.angle) * half;
+                    const sa = Math.sin(n.angle) * half;
+                    if (closestPointOnSegment(n.x - ca, n.y - sa, n.x + ca, n.y + sa, x, y).dist < 14 + pad) return n;
+                } else {
+                    const dx = x - n.x, dy = y - n.y;
+                    const r = n.radius + pad;
+                    if (dx * dx + dy * dy < r * r) return n;
+                }
+            }
+            return null;
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            audio.init();
+            document.getElementById('audioPopover').classList.add('hidden');
+            if (e.button === 2) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            const isTouch = e.pointerType === 'touch';
+
+            activePointerId = e.pointerId;
+            canvas.setPointerCapture(e.pointerId);
+
+            // 1. Check Orbital Rotation Handle
+            if (selectedNode && isDirectional(selectedNode.type)) {
+                const h = getRotateHandlePos(selectedNode);
+                const dx = x - h.x, dy = y - h.y;
+                const hr = isTouch ? 28 : 18;
+                if (dx * dx + dy * dy < hr * hr) {
+                    dragMode = 'rotate';
+                    triggerHaptic();
+                    return;
+                }
+            }
+
+            // 2. Hit existing node
+            const hit = hitTestNode(x, y, isTouch);
+            if (hit) {
+                selectNode(hit);
+                dragMode = 'move';
+                dragOffset = { x: x - hit.x, y: y - hit.y };
+                triggerHaptic();
+                return;
+            }
+
+            // 3. Place new node
+            if (activeTool !== 'select') {
+                let created;
+                if (activeTool === 'portal') {
+                    created = spawnPortalPair(x, y);
+                    showToast('Linked Portal Pair Placed');
+                } else {
+                    created = createNode(activeTool, x, y);
+                    nodes.push(created);
+                    if (activeTool === 'chime') audio.playNote(created.noteIndex, created.octave, 0.5, 'bell', created);
+                }
+                selectNode(created);
+                pushHistory();
+                triggerHaptic();
+            } else {
+                selectNode(null);
+            }
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== activePointerId || !dragMode || !selectedNode) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            if (dragMode === 'move') {
+                selectedNode.x = Math.max(20, Math.min(width - 20, x - dragOffset.x));
+                selectedNode.y = Math.max(20, Math.min(height - 20, y - dragOffset.y));
+            } else if (dragMode === 'rotate') {
+                selectedNode.angle = Math.atan2(y - selectedNode.y, x - selectedNode.x);
+                updateInspectorUI();
+            }
+        });
+
+        function endPointer(e) {
+            if (e.pointerId !== activePointerId) return;
+            if (dragMode) pushHistory();
+            dragMode = null;
+            activePointerId = null;
+        }
+        canvas.addEventListener('pointerup', endPointer);
+        canvas.addEventListener('pointercancel', endPointer);
+
+        canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const hit = hitTestNode(e.clientX - rect.left, e.clientY - rect.top, false);
+            if (hit) deleteNode(hit);
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+            if (selectedNode && isDirectional(selectedNode.type)) {
+                e.preventDefault();
+                selectedNode.angle += e.deltaY * 0.0025;
+                updateInspectorUI();
+            }
+        }, { passive: false });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+            if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNode) { deleteNode(selectedNode); }
+        });
+
+        // =========================================================================
+        // 8. CONTEXTUAL FLOATING INSPECTOR BAR
+        // =========================================================================
+        const inspectorBar = document.getElementById('inspectorBar');
+        const inspControls = document.getElementById('inspControls');
+
+        function selectNode(node) {
+            selectedNode = node;
+            updateInspectorUI();
+        }
+
+        function deleteNode(node) {
+            const idx = nodes.indexOf(node);
+            if (idx !== -1) {
+                nodes.splice(idx, 1);
+                if (selectedNode && selectedNode.id === node.id) selectNode(null);
+                pushHistory();
+                showToast('Node removed');
+            }
+        }
+
+        function updateInspectorUI() {
+            if (!selectedNode) {
+                inspectorBar.classList.add('hidden');
+                inspectorBar.classList.remove('flex');
+                return;
+            }
+            const n = selectedNode;
+            inspectorBar.classList.remove('hidden');
+            inspectorBar.classList.add('flex');
+
+            document.getElementById('inspNodeBadge').style.background = n.color;
+            document.getElementById('inspNodeTitle').textContent = n.type.charAt(0).toUpperCase() + n.type.slice(1);
+            inspControls.innerHTML = '';
+
+            const addSlider = (label, min, max, step, value, onChange) => {
+                const wrap = document.createElement('label');
+                wrap.className = 'flex items-center gap-2 text-[11px] text-slate-300';
+                wrap.innerHTML = `<span class="text-slate-400">${label}</span>`;
+                const inp = document.createElement('input');
+                inp.type = 'range';
+                inp.min = min; inp.max = max; inp.step = step; inp.value = value;
+                inp.className = 'w-20 sm:w-24';
+                inp.addEventListener('input', (e) => onChange(parseFloat(e.target.value)));
+                inp.addEventListener('change', () => pushHistory());
+                wrap.appendChild(inp);
+                inspControls.appendChild(wrap);
+            };
+
+            if (isDirectional(n.type)) {
+                const deg = Math.round(((n.angle * 180) / Math.PI + 360) % 360);
+                addSlider('Angle', 0, 360, 1, deg, (v) => { n.angle = (v * Math.PI) / 180; });
+            }
+            if (n.type === 'emitter') {
+                addSlider('Rate', 6, 40, 1, 46 - n.rate, (v) => { n.rate = 46 - v; });
+                addSlider('Speed', 1.2, 5.0, 0.2, n.speed, (v) => { n.speed = v; });
+            } else if (n.type === 'mirror') {
+                addSlider('Length', 50, 220, 5, n.length, (v) => { n.length = v; });
+            } else if (n.type === 'chime') {
+                addSlider('Pitch', 0, 9, 1, n.noteIndex, (v) => {
+                    n.noteIndex = v;
+                    n.color = COLOR_LIST[v % 6];
+                    audio.playNote(n.noteIndex, n.octave, 0.5, 'bell', n);
+                });
+            } else if (n.type === 'gravity' || n.type === 'repulsor') {
+                addSlider('Power', 0.3, 2.2, 0.1, n.strength, (v) => { n.strength = v; });
+            } else if (n.type === 'prism') {
+                addSlider('Beams', 2, 3, 1, n.splits, (v) => { n.splits = v; });
+            } else if (n.type === 'echo') {
+                addSlider('Hits', 2, 6, 1, n.threshold, (v) => { n.threshold = v; });
+            }
+        }
+
+        document.getElementById('inspDeleteBtn').addEventListener('click', () => {
+            if (selectedNode) deleteNode(selectedNode);
+        });
+
+        document.getElementById('inspDuplicateBtn').addEventListener('click', () => {
+            if (!selectedNode) return;
+            const clone = createNode(selectedNode.type, selectedNode.x + 36, selectedNode.y + 36, { ...selectedNode, id: undefined });
+            nodes.push(clone);
+            selectNode(clone);
+            pushHistory();
+            showToast('Node duplicated');
+        });
+
+        // =========================================================================
+        // 9. ALL 7 CALMING PRESETS
+        // =========================================================================
+        const PRESETS = [
+            { id: 'orbital',   title: 'Orbital Harmony',     desc: 'Twin vortices & rhythmic pentatonic chimes' },
+            { id: 'waterfall', title: 'Cascade Chimes',      desc: 'Angled mirrors guiding a gentle waterfall' },
+            { id: 'zen',       title: 'Zen Pinball',         desc: 'Layered chimes in a soothing plinko field' },
+            { id: 'fractal',   title: 'Fractal Prism',       desc: 'Splitting beams into colorful cascades' },
+            { id: 'flora',     title: 'Bioluminescent Grid', desc: 'Glowing phosphor flora & gentle currents' },
+            { id: 'wormhole',  title: 'Wormhole Waltz',      desc: 'Linked Portals + floating Repulsor loop' },
+            { id: 'pulse',     title: 'Harmonic Pulse',      desc: 'Harmonic Gates + rhythmic Echo Rings' }
+        ];
+
+        function loadPreset(id) {
+            nodes = [];
+            clearPools();
+            selectNode(null);
+
+            const cx = width * 0.5;
+            const cy = height * 0.5;
+            const sx = Math.min(230, width * 0.32);
+            const sy = Math.min(175, height * 0.25);
+
+            if (id === 'orbital') {
+                nodes.push(
+                    createNode('emitter', cx - sx, cy - sy * 0.7, { angle: 0.25, rate: 16, speed: 2.8, color: COLORS.teal }),
+                    createNode('emitter', cx + sx, cy + sy * 0.7, { angle: Math.PI + 0.25, rate: 16, speed: 2.8, color: COLORS.lavender }),
+                    createNode('gravity', cx - sx * 0.35, cy, { strength: 1.2 }),
+                    createNode('gravity', cx + sx * 0.35, cy, { strength: 1.2 }),
+                    createNode('chime', cx, cy - sy * 0.65, { noteIndex: 2 }),
+                    createNode('chime', cx, cy + sy * 0.65, { noteIndex: 6 })
+                );
+            } else if (id === 'waterfall') {
+                nodes.push(
+                    createNode('emitter', cx - sx * 0.6, cy - sy, { angle: Math.PI / 2, rate: 14, speed: 2.2, color: COLORS.sky }),
+                    createNode('emitter', cx + sx * 0.6, cy - sy, { angle: Math.PI / 2, rate: 14, speed: 2.2, color: COLORS.teal }),
+                    createNode('mirror', cx - sx * 0.55, cy - sy * 0.15, { angle: 0.35, length: 120 }),
+                    createNode('mirror', cx + sx * 0.55, cy - sy * 0.15, { angle: -0.35, length: 120 }),
+                    createNode('chime', cx, cy + sy * 0.15, { noteIndex: 4 }),
+                    createNode('chime', cx - sx * 0.4, cy + sy * 0.65, { noteIndex: 1 }),
+                    createNode('chime', cx + sx * 0.4, cy + sy * 0.65, { noteIndex: 7 })
+                );
+            } else if (id === 'zen') {
+                nodes.push(createNode('emitter', cx, cy - sy * 1.05, { angle: Math.PI / 2, rate: 13, speed: 2.0, color: COLORS.lavender }));
+                const rows = [[-55, 55], [-110, 0, 110], [-155, -55, 55, 155]];
+                const scaleX = width < 500 ? 0.62 : 1;
+                rows.forEach((row, r) => {
+                    row.forEach((dx, c) => {
+                        nodes.push(createNode('chime', cx + dx * scaleX, cy - sy * 0.45 + r * 76, { noteIndex: (r * 3 + c) % 8 }));
+                    });
+                });
+            } else if (id === 'fractal') {
+                nodes.push(
+                    createNode('emitter', cx, cy - sy, { angle: Math.PI / 2, rate: 16, speed: 2.5, color: COLORS.teal }),
+                    createNode('prism', cx, cy - sy * 0.3, { splits: 2 }),
+                    createNode('prism', cx - sx * 0.45, cy + sy * 0.2, { splits: 2 }),
+                    createNode('prism', cx + sx * 0.45, cy + sy * 0.2, { splits: 2 }),
+                    createNode('chime', cx - sx * 0.75, cy + sy * 0.75, { noteIndex: 0 }),
+                    createNode('chime', cx, cy + sy * 0.75, { noteIndex: 4 }),
+                    createNode('chime', cx + sx * 0.75, cy + sy * 0.75, { noteIndex: 7 })
+                );
+            } else if (id === 'flora') {
+                nodes.push(
+                    createNode('emitter', cx - sx * 0.5, cy - sy, { angle: Math.PI / 2 + 0.18, rate: 14, speed: 2.3, color: COLORS.mint }),
+                    createNode('emitter', cx + sx * 0.5, cy - sy, { angle: Math.PI / 2 - 0.18, rate: 14, speed: 2.3, color: COLORS.teal }),
+                    createNode('flora', cx - sx * 0.35, cy - 10),
+                    createNode('flora', cx + sx * 0.35, cy - 10),
+                    createNode('flora', cx, cy + sy * 0.45),
+                    createNode('repulsor', cx, cy + sy * 0.15, { strength: 0.75 })
+                );
+            } else if (id === 'wormhole') {
+                nodes.push(
+                    createNode('emitter', cx - sx * 0.8, cy - sy * 0.6, { angle: 0.2, rate: 14, speed: 2.8, color: COLORS.teal }),
+                    createNode('portal', cx + sx * 0.7, cy - sy * 0.2, { pairId: 'A', color: COLORS.teal }),
+                    createNode('portal', cx - sx * 0.7, cy + sy * 0.55, { pairId: 'A', color: COLORS.teal }),
+                    createNode('repulsor', cx, cy + sy * 0.1, { strength: 1.1 }),
+                    createNode('gravity', cx + sx * 0.25, cy - sy * 0.55, { strength: 0.9 }),
+                    createNode('chime', cx, cy + sy * 0.6, { noteIndex: 3 }),
+                    createNode('chime', cx + sx * 0.45, cy + sy * 0.35, { noteIndex: 6 })
+                );
+            } else if (id === 'pulse') {
+                nodes.push(
+                    createNode('emitter', cx - sx * 0.85, cy, { angle: -0.15, rate: 14, speed: 2.6, color: COLORS.sky }),
+                    createNode('gate', cx - sx * 0.3, cy - 15, { angle: Math.PI / 2, boost: 1.45 }),
+                    createNode('echo', cx + sx * 0.3, cy - 10, { threshold: 4 }),
+                    createNode('chime', cx + sx * 0.75, cy - sy * 0.45, { noteIndex: 5 }),
+                    createNode('chime', cx + sx * 0.75, cy + sy * 0.45, { noteIndex: 2 }),
+                    createNode('mirror', cx + sx * 0.85, cy, { angle: Math.PI / 2, length: 130 })
+                );
+            }
+
+            pushHistory();
+            const found = PRESETS.find(p => p.id === id);
+            showToast(`Loaded: ${found ? found.title : id}`);
+        }
+
+        // =========================================================================
+        // 10. UNDO / REDO & CUSTOM LAYOUT SAVING (localStorage + JSON Export/Import)
+        // =========================================================================
+        const STORAGE_KEY = 'kinetic_sandbox_layouts_v2';
+        let memoryLayouts = [];
+
+        function readSavedLayouts() {
+            try {
+                const raw = window.localStorage.getItem(STORAGE_KEY);
+                return raw ? JSON.parse(raw) : memoryLayouts;
+            } catch (_) {
+                return memoryLayouts;
+            }
+        }
+
+        function writeSavedLayouts(list) {
+            memoryLayouts = list;
+            try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch (_) {}
+        }
+
+        function serializeCanvas() {
+            return nodes.map(n => ({
+                ...n,
+                x: Number((n.x / width).toFixed(4)),
+                y: Number((n.y / height).toFixed(4))
+            }));
+        }
+
+        function deserializeCanvas(arr) {
+            if (!Array.isArray(arr)) return;
+            nodes = arr.map(item => createNode(
+                item.type,
+                (item.x <= 1 ? item.x * width : item.x),
+                (item.y <= 1 ? item.y * height : item.y),
+                item
+            ));
+            clearPools();
+            selectNode(null);
+        }
+
+        function pushHistory() {
+            const snap = JSON.stringify(serializeCanvas());
+            historyStack = historyStack.slice(0, historyIndex + 1);
+            historyStack.push(snap);
+            if (historyStack.length > 35) historyStack.shift();
+            historyIndex = historyStack.length - 1;
+            updateHistoryButtons();
+        }
+
+        function updateHistoryButtons() {
+            document.getElementById('undoBtn').disabled = historyIndex <= 0;
+            document.getElementById('redoBtn').disabled = historyIndex >= historyStack.length - 1;
+        }
+
+        function undo() {
+            if (historyIndex <= 0) return;
+            historyIndex--;
+            deserializeCanvas(JSON.parse(historyStack[historyIndex]));
+            updateHistoryButtons();
+            showToast('Undone');
+        }
+
+        function redo() {
+            if (historyIndex >= historyStack.length - 1) return;
+            historyIndex++;
+            deserializeCanvas(JSON.parse(historyStack[historyIndex]));
+            updateHistoryButtons();
+            showToast('Redone');
+        }
+
+        function renderSavedLayouts() {
+            const list = readSavedLayouts();
+            const container = document.getElementById('customLayoutsList');
+            document.getElementById('savedCount').textContent = `${list.length} saved`;
+            container.innerHTML = '';
+
+            if (list.length === 0) {
+                container.innerHTML = '<p class="text-xs text-slate-500 italic py-2">No custom layouts saved yet.</p>';
+                return;
+            }
+
+            list.forEach((item, idx) => {
+                const row = document.createElement('div');
+                row.className = 'p-2.5 rounded-2xl bg-slate-900/60 border border-slate-700/50 flex items-center justify-between gap-2';
+                row.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-slate-200 truncate">${item.name}</div>
+                        <div class="text-[10px] text-slate-400">${item.nodes.length} nodes • ${item.date}</div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button class="load-btn px-2.5 py-1.5 rounded-lg bg-teal-500/20 text-teal-200 text-[11px]">Load</button>
+                        <button class="del-btn px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 text-[11px]">Del</button>
+                    </div>
+                `;
+                row.querySelector('.load-btn').addEventListener('click', () => {
+                    deserializeCanvas(item.nodes);
+                    pushHistory();
+                    toggleDrawer(false);
+                    showToast(`Loaded "${item.name}"`);
+                });
+                row.querySelector('.del-btn').addEventListener('click', () => {
+                    const updated = readSavedLayouts().filter((_, i) => i !== idx);
+                    writeSavedLayouts(updated);
+                    renderSavedLayouts();
+                    showToast('Layout deleted');
+                });
+                container.appendChild(row);
+            });
+        }
+
+        // =========================================================================
+        // 11. UI INITIALIZATION & ECO MODE TOGGLE
+        // =========================================================================
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            document.getElementById('toastText').textContent = msg;
+            t.style.opacity = '1';
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => { t.style.opacity = '0'; }, 2000);
+        }
+
+        function updateEcoUI() {
+            activeParticleLimit = ecoMode ? 220 : 450;
+            const btn = document.getElementById('ecoBtn');
+            const dot = document.getElementById('ecoDot');
+            const lbl = document.getElementById('ecoLabel');
+            if (ecoMode) {
+                btn.classList.add('text-teal-300', 'border-teal-400/40');
+                btn.classList.remove('text-slate-300');
+                dot.className = 'w-2 h-2 rounded-full bg-teal-400';
+                lbl.textContent = 'Eco';
+            } else {
+                btn.classList.remove('text-teal-300', 'border-teal-400/40');
+                btn.classList.add('text-slate-300');
+                dot.className = 'w-2 h-2 rounded-full bg-amber-300';
+                lbl.textContent = 'High';
+            }
+            resizeCanvas();
+        }
+
+        document.getElementById('ecoBtn').addEventListener('click', () => {
+            ecoMode = !ecoMode;
+            updateEcoUI();
+            showToast(ecoMode ? 'Eco Mode ON (Mobile 60 FPS)' : 'High Mode ON (Desktop)');
+        });
+
+        function buildToolDock() {
+            const dock = document.getElementById('toolDock');
+            TOOL_META.forEach(t => {
+                const btn = document.createElement('button');
+                btn.className = `tool-btn shrink-0 flex flex-col items-center justify-center w-14 h-14 rounded-2xl border border-transparent text-slate-400 ${t.id === activeTool ? 'active' : ''}`;
+                btn.dataset.tool = t.id;
+                btn.title = t.name;
+                btn.innerHTML = `
+                    <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">${t.icon}</svg>
+                    <span class="text-[10px] font-medium leading-none">${t.name}</span>
+                `;
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    activeTool = t.id;
+                    triggerHaptic();
+                });
+                dock.appendChild(btn);
+            });
+        }
+
+        function buildPresetsList() {
+            const list = document.getElementById('presetsList');
+            PRESETS.forEach(p => {
+                const btn = document.createElement('button');
+                btn.className = 'w-full text-left p-3 rounded-2xl bg-slate-900/60 hover:bg-teal-500/15 border border-slate-700/50 transition';
+                btn.innerHTML = `
+                    <div class="text-xs font-medium text-slate-100">${p.title}</div>
+                    <div class="text-[10px] text-slate-400">${p.desc}</div>
+                `;
+                btn.addEventListener('click', () => {
+                    loadPreset(p.id);
+                    toggleDrawer(false);
+                });
+                list.appendChild(btn);
+            });
+        }
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('pauseIcon').innerHTML = isPaused
+                ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-6.518-3.759A1 1 0 007 8.278v7.444a1 1 0 001.234.869l6.518-3.759a1 1 0 000-1.664z"/>'
+                : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6"/>';
+            showToast(isPaused ? 'Paused' : 'Resumed');
+        }
+
+        function toggleDrawer(open) {
+            const d = document.getElementById('layoutsDrawer');
+            if (open) {
+                renderSavedLayouts();
+                d.classList.remove('translate-x-full');
+            } else {
+                d.classList.add('translate-x-full');
+            }
+        }
+
+        document.getElementById('undoBtn').addEventListener('click', undo);
+        document.getElementById('redoBtn').addEventListener('click', redo);
+        document.getElementById('pauseBtn').addEventListener('click', togglePause);
+        document.getElementById('clearBtn').addEventListener('click', () => {
+            nodes = []; clearPools(); selectNode(null);
+            pushHistory();
+            showToast('Canvas cleared');
+        });
+        document.getElementById('layoutsDrawerBtn').addEventListener('click', () => {
+            document.getElementById('audioPopover').classList.add('hidden');
+            toggleDrawer(true);
+        });
+        document.getElementById('closeDrawerBtn').addEventListener('click', () => toggleDrawer(false));
+
+        // Audio Popover
+        document.getElementById('audioDrawerBtn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            audio.init();
+            document.getElementById('audioPopover').classList.toggle('hidden');
+        });
+        document.getElementById('muteToggleBtn').addEventListener('click', (e) => {
+            audio.init();
+            const muted = audio.toggleMute();
+            e.target.textContent = muted ? 'Muted' : 'Sound ON';
+            document.getElementById('audioHeaderIcon').classList.toggle('text-slate-500', muted);
+            document.getElementById('audioHeaderIcon').classList.toggle('text-teal-400', !muted);
+        });
+        document.getElementById('volumeSlider').addEventListener('input', (e) => {
+            const v = parseInt(e.target.value, 10);
+            document.getElementById('volValue').textContent = `${v}%`;
+            audio.setVolume(v / 100);
+        });
+        document.querySelectorAll('.scale-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                audio.init();
+                const sc = btn.dataset.scale;
+                audio.setScale(sc);
+                document.getElementById('scaleLabel').textContent = btn.textContent;
+                document.querySelectorAll('.scale-btn').forEach(b => {
+                    b.className = 'scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-slate-700/60 bg-slate-800/40 text-slate-300';
+                });
+                btn.className = 'scale-btn px-2.5 py-2.5 rounded-xl text-xs font-medium border border-teal-400/50 bg-teal-400/15 text-teal-200';
+                audio.playNote(2, 0, 0.5, 'bell');
+            });
+        });
+
+        // Save / Export / Import
+        document.getElementById('saveLayoutBtn').addEventListener('click', () => {
+            const input = document.getElementById('layoutNameInput');
+            const name = input.value.trim() || `Cascade ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            const list = readSavedLayouts();
+            list.unshift({ name, date: new Date().toLocaleDateString(), nodes: serializeCanvas() });
+            writeSavedLayouts(list);
+            input.value = '';
+            renderSavedLayouts();
+            showToast(`Saved "${name}"`);
+        });
+
+        document.getElementById('exportJsonBtn').addEventListener('click', () => {
+            const json = JSON.stringify(serializeCanvas());
+            const temp = document.createElement('textarea');
+            temp.value = json;
+            document.body.appendChild(temp);
+            temp.select();
+            try {
+                document.execCommand('copy');
+                showToast('Layout JSON copied');
+            } catch (_) {
+                showToast('Copy failed—try again');
+            }
+            document.body.removeChild(temp);
+        });
+
+        document.getElementById('toggleImportBtn').addEventListener('click', () => {
+            document.getElementById('importBox').classList.toggle('hidden');
+        });
+
+        document.getElementById('applyImportBtn').addEventListener('click', () => {
+            try {
+                const parsed = JSON.parse(document.getElementById('importJsonArea').value.trim());
+                deserializeCanvas(parsed);
+                pushHistory();
+                document.getElementById('importJsonArea').value = '';
+                document.getElementById('importBox').classList.add('hidden');
+                toggleDrawer(false);
+                showToast('Custom layout imported');
+            } catch (_) {
+                showToast('Invalid JSON format');
+            }
+        });
+
+        // Boot Application
+        window.onload = () => {
+            updateEcoUI();
+            buildToolDock();
+            buildPresetsList();
+            loadPreset('wormhole');
+            lastFrameTime = performance.now();
+            requestAnimationFrame(animate);
+        };
+    </script>
+</body>
+</html>
